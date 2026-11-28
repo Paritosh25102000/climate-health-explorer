@@ -91,14 +91,14 @@ def test_fallback_matching(con, monkeypatch, text, expect):
     r = nlsql.run_question(con, text)
     assert r["error"] is None and r["df"] is not None and len(r["df"]) >= 1
     assert expect in r["notes"][0]
-    assert r["mode"].startswith("Canned questions only")
+    assert r["mode"].startswith("Built-in example questions only")
 
 
 def test_fallback_rejects_unrelated(con, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     r = nlsql.run_question(con, "what is the population of France")
-    assert r["df"] is None and r["sql"] is None and "API key" in r["error"]
+    assert r["df"] is None and r["sql"] is None and "example questions only" in r["error"]
 
 
 def test_grain_note_and_mix_warning(con):

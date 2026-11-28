@@ -211,9 +211,11 @@ with tab_ask:
     con = get_con()
     provider = nlsql.get_provider()
     st.caption(f"Mode: LLM ({provider})" if provider else f"Mode: {nlsql.NO_MODE}")
-    text = st.text_area("Question", placeholder="e.g. Which counties had the most days with AQI above 100 in 2023?")
-    run = st.button("Run", type="primary")
-    st.markdown("<div class='stat-l' style='margin-top:1rem'>Canned questions</div>", unsafe_allow_html=True)
+    text, run = "", False
+    if provider:
+        text = st.text_area("Question", placeholder="e.g. Which counties had the most days with AQI above 100 in 2023?")
+        run = st.button("Run", type="primary")
+    st.markdown("<div class='stat-l' style='margin-top:1rem'>Example questions</div>", unsafe_allow_html=True)
     cols = st.columns(2)
     for i, c in enumerate(nlsql.CANNED):
         if cols[i % 2].button(c["q"], key=f"canned{i}", width="stretch"):

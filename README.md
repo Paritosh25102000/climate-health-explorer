@@ -73,7 +73,7 @@ data/climate_health.duckdb
                                      |
         question -> LLM (schema + meta_grain + rules in prompt)
                  -> guard() -> read-only DuckDB -> table
-        no API key -> match question to a canned query -> same guard and executor
+        no API key -> match question to an example query -> same guard and executor
 ```
 
 `build_db.py` makes no network calls and overwrites the database each run. `scripts/fetch_data.sh` documents how the raw files were downloaded (EPA, NOAA, CDC Socrata, plotly/datasets). I have not re-run it end to end.
@@ -88,7 +88,7 @@ data/climate_health.duckdb
 - 10 second timeout, after which the query is interrupted
 - the database connection is read-only with `enable_external_access` set to false
 
-If the SQL fails, the LLM gets the error back once and retries. Without an API key, free text is matched to the canned questions by token overlap and fuzzy matching. If nothing matches well enough, the app says free text needs a key and lists the canned options. It never invents SQL.
+If the SQL fails, the LLM gets the error back once and retries. Without an API key, free text is matched to the built-in example questions by token overlap and fuzzy matching. If nothing matches well enough, the app lists the example questions. It never invents SQL.
 
 ## How to run
 
@@ -106,23 +106,25 @@ bash scripts/fetch_data.sh   # downloads into data/raw/
 python build_db.py           # prints row counts and coverage gaps
 ```
 
-Free-text questions need a key. Set one of these before launching:
+Free-text questions are optional and need an LLM key. Install the extra packages and set one of these before launching:
 
 ```bash
+pip install -r requirements-llm.txt
 export ANTHROPIC_API_KEY=...   # used first if set (default model claude-haiku-4-5)
 export OPENAI_API_KEY=...      # otherwise (default model gpt-4o-mini)
 export NL_MODEL=...            # optional model override for either provider
 ```
 
-With no key, the app runs in canned-questions-only mode and says so on the Ask the data tab. I have not run the LLM path against a live key. Tests (47 at the time of writing) run against the real database and need no key:
+With no key, the app answers the built-in example questions only. I have not run the LLM path against a live key. Tests (47 at the time of writing) run against the real database and need no key:
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest
 ```
 
 ## Example questions
 
-These are the canned questions, each with hand-written SQL:
+These are the built-in example questions, each with hand-written SQL:
 
 1. Which counties had the most days with AQI above 100 in 2023?
 2. Top 5 counties by hot days (TMAX >= 90F) in 2022
@@ -142,9 +144,14 @@ These are the canned questions, each with hand-written SQL:
 - A heat index (temperature with humidity) in place of plain TMAX
 - Census tract level, using PLACES tract data, to reduce the ecological averaging
 
-## Deploying
+## Deploy on Streamlit Community Cloud
 
-The repo is set up for Streamlit Community Cloud: `requirements.txt` is at the root and the database is committed. Provide `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` through the platform's secrets or environment settings if you want free-text questions. It is not deployed anywhere at the moment.
+1. Create a new app from the GitHub repo `Paritosh25102000/climate-health-explorer`.
+2. Branch: `main`. Main file path: `app.py`.
+3. In advanced settings, choose Python 3.13.
+4. No secrets are needed.
+
+The public build has no LLM key, so the Ask the data tab answers the built-in example questions only. `requirements.txt` holds only what the app needs. For local free-text questions, install `requirements-llm.txt` and set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (see How to run).
 
 ## Author
 

@@ -9,7 +9,7 @@ TABLES = {"dim_county", "fact_aqi_daily", "fact_temp_daily", "fact_exposure_coun
 ROW_LIMIT, TIMEOUT_S = 500, 10
 FORBIDDEN = ("insert update delete drop alter create attach detach copy export import install load pragma call "
              "set truncate replace merge grant vacuum checkpoint glob httpfs").split()
-NO_MODE = "Canned questions only (set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable free-text)"
+NO_MODE = "Built-in example questions only"
 
 
 def connect(path=DB):
@@ -276,7 +276,7 @@ def run_question(con, text, canned_sql=None):
     else:
         c = match_canned(text)
         if c is None:
-            res["error"] = ("Free-text questions need an API key. Try one of the canned questions: "
+            res["error"] = ("This demo answers built-in example questions only. Try one of these: "
                             + "; ".join(x["q"] for x in CANNED))
             return res
         res["sql"] = c["sql"]
