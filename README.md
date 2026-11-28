@@ -2,6 +2,8 @@
 
 Massachusetts, 2018-2024: air quality and heat exposure next to modeled respiratory prevalence, for all 14 counties.
 
+**Live demo:** [https://climate-health-explorer.streamlit.app/](https://climate-health-explorer.streamlit.app/)
+
 Air quality and temperature are measured every day. The health outcome used here, CDC PLACES prevalence of adult asthma and COPD, is published once per county per year, and it is a model estimate, not a count of events. There is no honest way to line up a daily exposure with an annual outcome, so this project does not try. Daily data stays daily and is only shown as exposure over time. Anything compared with an outcome is first aggregated to county-year (days with AQI above 100, hot days, median AQI, and so on). Every table, metric, chart and query answer states its grain, and the database carries a `meta_grain` table that says the same thing in a form the app and the SQL assistant can read.
 
 ## Screenshots
