@@ -88,7 +88,7 @@ data/climate_health.duckdb
 - 10 second timeout, after which the query is interrupted
 - the database connection is read-only with `enable_external_access` set to false
 
-If the SQL fails, the LLM gets the error back once and retries. Without an API key, free text is matched to the built-in example questions by token overlap and fuzzy matching. If nothing matches well enough, the app lists the example questions. It never invents SQL.
+If the SQL fails, the LLM gets the error back once and retries. Without an API key, the app shows only the example-question buttons and no free-text box, so it never invents SQL. The library function `nlsql.run_question` still matches free text to the example questions by token overlap and fuzzy matching.
 
 ## How to run
 
