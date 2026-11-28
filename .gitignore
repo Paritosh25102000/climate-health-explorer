@@ -1,0 +1,5 @@
+.venv/
+data/raw/
+__pycache__/
+*.pyc
+# data/climate_health.duckdb and data/ma_counties.geojson are tracked on purpose
