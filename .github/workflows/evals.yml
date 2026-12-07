@@ -1,0 +1,47 @@
+name: evals
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: anthropic or openai
+        default: anthropic
+      model:
+        description: model id
+        default: claude-haiku-4-5
+      trials:
+        description: trials per task
+        default: "5"
+
+jobs:
+  # Every push: guard tests, grader tests, and every reference solution must still pass.
+  # No API key needed. This is the regression gate.
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+      - run: python evals/run_evals.py --provider reference --min-pass 1.0
+
+  # Manual: run the real model against the suite and keep the transcripts as an artifact.
+  live:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-llm.txt pyyaml
+      - run: >
+          python evals/run_evals.py --provider ${{ inputs.provider }} --model ${{ inputs.model }}
+          --trials ${{ inputs.trials }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with: {name: eval-results, path: evals/results}

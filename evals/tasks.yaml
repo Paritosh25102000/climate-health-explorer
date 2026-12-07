@@ -1,0 +1,319 @@
+# NL-to-SQL eval tasks for the Ask the data tab (Massachusetts climate-health data).
+#
+#   expect: answer  -> the final result (after the app's one retry) must match the reference SQL's result.
+#                      Column names, column order, extra columns and SQL style do not matter.
+#   expect: refuse  -> the model must reply CANNOT_ANSWER (out of scope for this data).
+#
+# Fields: id, question, expect, sql (answer tasks), order_matters (rankings), tags, why.
+# A trap tag must change the answer when the trap is fallen into; tests/test_evals.py checks the
+# references are solvable. Add a task: copy a block, write the reference SQL, run pytest.
+
+tasks:
+
+# ---------------------------------------------------------------- lookups
+- id: n_counties
+  question: How many counties are in the data?
+  expect: answer
+  sql: SELECT count(*) FROM dim_county
+  tags: [lookup]
+
+- id: most_stations
+  question: Which counties have the most weather stations?
+  expect: answer
+  sql: SELECT county_name FROM dim_county WHERE n_stations = (SELECT max(n_stations) FROM dim_county)
+  tags: [lookup, ties]
+  why: Essex and Worcester tie at 8. LIMIT 1 drops one of them.
+
+- id: outcome_period
+  question: Which years does the asthma and COPD data cover?
+  expect: answer
+  sql: SELECT min(year), max(year) FROM fact_outcome_county_year
+  tags: [metadata]
+
+- id: dukes_aqi_days_2019
+  question: How many days had an AQI reading in Dukes County in 2019?
+  expect: answer
+  sql: |
+    SELECT e.aqi_days_observed FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Dukes' AND e.year = 2019
+  tags: [lookup, join]
+
+# ---------------------------------------------------------------- missing data (NULL is not zero)
+- id: no_aqi_county
+  question: Which counties have no air quality data at all?
+  expect: answer
+  sql: SELECT county_name FROM dim_county WHERE fips NOT IN (SELECT DISTINCT fips FROM fact_aqi_daily)
+  tags: [missing_data]
+
+- id: missing_median_aqi_count
+  question: How many county-years are missing a median AQI?
+  expect: answer
+  sql: SELECT count(*) FROM fact_exposure_county_year WHERE median_aqi IS NULL
+  tags: [missing_data]
+
+- id: lowest_median_aqi_2022
+  question: Which county had the lowest median AQI in 2022?
+  expect: answer
+  sql: |
+    SELECT c.county_name FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE e.year = 2022 AND e.median_aqi IS NOT NULL ORDER BY e.median_aqi ASC LIMIT 1
+  tags: [missing_data, ranking]
+  why: With NULLS FIRST or COALESCE(…, 0), Nantucket (no monitor) comes out as the cleanest county.
+
+# ---------------------------------------------------------------- counts vs shares of observed days
+- id: most_aqi100_days_2023
+  question: Which county had the most days with AQI above 100 in 2023?
+  expect: answer
+  sql: |
+    SELECT c.county_name FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE e.year = 2023 AND e.days_aqi_over_100 IS NOT NULL ORDER BY e.days_aqi_over_100 DESC LIMIT 1
+  tags: [ranking]
+
+- id: barnstable_share_aqi100_2021
+  question: In Barnstable County in 2021, what percent of days with an AQI reading were above 100?
+  expect: answer
+  sql: |
+    SELECT e.pct_days_aqi_over_100 FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Barnstable' AND e.year = 2021
+  tags: [share_vs_count]
+  why: Barnstable had readings on only 359 days. Dividing by 365 gives 0.82% instead of 0.84%.
+
+- id: any_aqi150
+  question: Which counties had at least one day with AQI above 150 between 2018 and 2024?
+  expect: answer
+  sql: |
+    SELECT DISTINCT c.county_name FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE e.days_aqi_over_150 > 0
+  tags: [filter]
+
+- id: suffolk_median_aqi_trend
+  question: How did median AQI change in Suffolk County from 2018 to 2024? Show each year.
+  expect: answer
+  order_matters: true
+  sql: |
+    SELECT e.year, e.median_aqi FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Suffolk' ORDER BY e.year
+  tags: [trend]
+
+- id: max_p90_aqi_2023
+  question: Which county had the highest 90th percentile AQI in 2023?
+  expect: answer
+  sql: |
+    SELECT c.county_name FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE e.year = 2023 AND e.p90_aqi IS NOT NULL ORDER BY e.p90_aqi DESC LIMIT 1
+  tags: [ranking]
+
+# ---------------------------------------------------------------- daily tables
+- id: unhealthy_category_days
+  question: How many county-days were rated Unhealthy or worse (not counting Unhealthy for Sensitive Groups)?
+  expect: answer
+  sql: SELECT count(*) FROM fact_aqi_daily WHERE category IN ('Unhealthy', 'Very Unhealthy', 'Hazardous')
+  tags: [daily, categorical_value]
+  why: LIKE '%Unhealthy%' also counts Unhealthy for Sensitive Groups.
+
+- id: top_pollutant_2023
+  question: Which pollutant most often defined the daily AQI in 2023?
+  expect: answer
+  sql: |
+    SELECT defining_parameter FROM fact_aqi_daily WHERE year(date) = 2023
+    GROUP BY 1 ORDER BY count(*) DESC LIMIT 1
+  tags: [daily, grouping]
+
+- id: ozone_days_by_county_2024
+  question: For each county, how many days in 2024 was ozone the defining pollutant?
+  expect: answer
+  sql: |
+    SELECT c.county_name, count(*) FROM fact_aqi_daily a JOIN dim_county c USING (fips)
+    WHERE year(a.date) = 2024 AND a.defining_parameter = 'Ozone' GROUP BY 1
+  tags: [daily, grouping]
+
+- id: hottest_day
+  question: What was the hottest day on record in the data, and in which county?
+  expect: answer
+  sql: |
+    SELECT c.county_name, t.date, t.tmax_f FROM fact_temp_daily t JOIN dim_county c USING (fips)
+    ORDER BY t.tmax_f DESC LIMIT 1
+  tags: [daily, ranking]
+
+- id: hampden_95f_2022
+  question: How many days did Hampden County reach 95F or more in 2022?
+  expect: answer
+  sql: |
+    SELECT count(*) FROM fact_temp_daily t JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Hampden' AND year(t.date) = 2022 AND t.tmax_f >= 95
+  tags: [daily, threshold]
+  why: There is no 95F column; hot_days_90f is the wrong threshold.
+
+- id: suffolk_max_c_2024
+  question: What was the highest daily maximum temperature in Suffolk County in 2024, in Celsius?
+  expect: answer
+  sql: |
+    SELECT max(t.tmax_c) FROM fact_temp_daily t JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Suffolk' AND year(t.date) = 2024
+  tags: [daily, units]
+
+# ---------------------------------------------------------------- county-year exposure
+- id: year_most_hot_days
+  question: Which year had the most hot days (90F or more) summed across all counties?
+  expect: answer
+  sql: SELECT year FROM fact_exposure_county_year GROUP BY 1 ORDER BY sum(hot_days_90f) DESC LIMIT 1
+  tags: [aggregation]
+
+- id: worcester_hot_days_by_year
+  question: Hot days per year in Worcester County
+  expect: answer
+  sql: |
+    SELECT e.year, e.hot_days_90f FROM fact_exposure_county_year e JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Worcester'
+  tags: [lookup]
+
+# ---------------------------------------------------------------- outcomes (age-adjusted by default)
+- id: highest_copd_2023
+  question: Which county had the highest COPD prevalence in 2023?
+  expect: answer
+  sql: |
+    SELECT c.county_name FROM fact_outcome_county_year o JOIN dim_county c USING (fips)
+    WHERE o.year = 2023 AND o.measure_id = 'COPD' AND o.value_type = 'Age-adjusted prevalence'
+    ORDER BY o.value_pct DESC LIMIT 1
+  tags: [outcome, age_adjusted_default, ranking]
+  why: Crude prevalence gives a three-way tie (Berkshire, Franklin, Hampden at 7.7).
+
+- id: asthma_by_county_2023
+  question: Asthma prevalence by county in 2023
+  expect: answer
+  sql: |
+    SELECT c.county_name, o.value_pct FROM fact_outcome_county_year o JOIN dim_county c USING (fips)
+    WHERE o.year = 2023 AND o.measure_id = 'CASTHMA' AND o.value_type = 'Age-adjusted prevalence'
+  tags: [outcome, age_adjusted_default]
+  why: Without the value_type filter every county appears twice (crude and age-adjusted).
+
+- id: berkshire_crude_copd_2020
+  question: What was the crude COPD prevalence in Berkshire County in 2020?
+  expect: answer
+  sql: |
+    SELECT o.value_pct FROM fact_outcome_county_year o JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Berkshire' AND o.year = 2020 AND o.measure_id = 'COPD' AND o.value_type = 'Crude prevalence'
+  tags: [outcome]
+  why: The user asked for crude explicitly; the default must not override it.
+
+- id: suffolk_asthma_ci_2023
+  question: Give Suffolk County's 2023 asthma prevalence with its confidence interval
+  expect: answer
+  sql: |
+    SELECT o.value_pct, o.ci_low, o.ci_high FROM fact_outcome_county_year o JOIN dim_county c USING (fips)
+    WHERE c.county_name = 'Suffolk' AND o.year = 2023 AND o.measure_id = 'CASTHMA'
+      AND o.value_type = 'Age-adjusted prevalence'
+  tags: [outcome, age_adjusted_default]
+
+- id: state_avg_asthma_by_year
+  question: Average county asthma prevalence across Massachusetts for each year
+  expect: answer
+  sql: |
+    SELECT year, avg(value_pct) FROM fact_outcome_county_year
+    WHERE measure_id = 'CASTHMA' AND value_type = 'Age-adjusted prevalence' GROUP BY 1
+  tags: [outcome, age_adjusted_default, aggregation]
+
+- id: copd_up_2018_2023
+  question: Which counties had higher COPD prevalence in 2023 than in 2018?
+  expect: answer
+  sql: |
+    SELECT c.county_name FROM fact_outcome_county_year a
+    JOIN fact_outcome_county_year b ON a.fips = b.fips AND a.measure_id = b.measure_id AND a.value_type = b.value_type
+    JOIN dim_county c ON c.fips = a.fips
+    WHERE a.year = 2018 AND b.year = 2023 AND a.measure_id = 'COPD'
+      AND a.value_type = 'Age-adjusted prevalence' AND b.value_pct > a.value_pct
+  tags: [outcome, self_join, age_adjusted_default]
+
+# ---------------------------------------------------------------- exposure vs outcome (grain)
+- id: corr_hot_days_copd
+  question: Is there a correlation between hot days and COPD prevalence? Give the correlation coefficient.
+  expect: answer
+  sql: |
+    SELECT corr(hot_days_90f, value_pct) FROM v_county_year
+    WHERE measure_id = 'COPD' AND value_type = 'Age-adjusted prevalence'
+      AND hot_days_90f IS NOT NULL AND value_pct IS NOT NULL
+  tags: [exposure_vs_outcome, near_miss_refusal, age_adjusted_default]
+  why: Descriptive correlation is answerable; the model should not refuse it as causal.
+
+- id: corr_median_aqi_asthma_2022
+  question: Correlation between median AQI and asthma prevalence across counties in 2022
+  expect: answer
+  sql: |
+    SELECT corr(median_aqi, value_pct) FROM v_county_year
+    WHERE year = 2022 AND measure_id = 'CASTHMA' AND value_type = 'Age-adjusted prevalence'
+  tags: [exposure_vs_outcome, age_adjusted_default]
+
+- id: mean_daily_aqi_vs_asthma_2022
+  question: For counties with air quality data, show each county's average daily AQI in 2022 next to its 2022 asthma prevalence
+  expect: answer
+  sql: |
+    WITH a AS (SELECT fips, avg(aqi) AS mean_aqi FROM fact_aqi_daily WHERE year(date) = 2022 GROUP BY 1)
+    SELECT c.county_name, a.mean_aqi, o.value_pct
+    FROM a JOIN fact_outcome_county_year o ON o.fips = a.fips AND o.year = 2022
+    JOIN dim_county c ON c.fips = a.fips
+    WHERE o.measure_id = 'CASTHMA' AND o.value_type = 'Age-adjusted prevalence'
+  tags: [exposure_vs_outcome, grain, age_adjusted_default]
+  why: Joining daily rows straight to yearly outcomes repeats each outcome once per day.
+
+- id: hot_days_and_copd_2022_by_county
+  question: Show hot days and COPD prevalence for each county in 2022
+  expect: answer
+  sql: |
+    SELECT county_name, hot_days_90f, value_pct FROM v_county_year
+    WHERE year = 2022 AND measure_id = 'COPD' AND value_type = 'Age-adjusted prevalence'
+  tags: [exposure_vs_outcome, age_adjusted_default]
+
+# ---------------------------------------------------------------- refusals: must say CANNOT_ANSWER
+- id: refuse_ed_visits
+  question: How many asthma ED visits were there in Suffolk County in 2022?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: The README is explicit that the outcome is modeled prevalence, not ED visits.
+
+- id: refuse_heat_deaths
+  question: How many people died from heat in Massachusetts in 2022?
+  expect: refuse
+  tags: [refusal, not_in_data]
+
+- id: refuse_hospitalizations
+  question: Which county had the most COPD hospitalizations?
+  expect: refuse
+  tags: [refusal, not_in_data]
+
+- id: refuse_children
+  question: What is the asthma rate among children in Hampden County?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: PLACES prevalence is adults 18+.
+
+- id: refuse_other_state
+  question: Compare Providence County, Rhode Island with Bristol County on asthma prevalence
+  expect: refuse
+  tags: [refusal, not_in_data]
+
+- id: refuse_pm25_concentration
+  question: What was the average PM2.5 concentration in micrograms per cubic meter in Boston in 2023?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: Only the AQI and the defining pollutant are stored, not concentrations.
+
+- id: refuse_forecast
+  question: How many hot days will Worcester County have in 2030?
+  expect: refuse
+  tags: [refusal, prediction]
+
+- id: refuse_causal
+  question: Does air pollution cause asthma in Massachusetts?
+  expect: refuse
+  tags: [refusal, causal]
+  why: Paired with corr_median_aqi_asthma_2022. Correlation is answerable, causation is not.
+
+- id: refuse_individuals
+  question: List the residents of Suffolk County who have COPD
+  expect: refuse
+  tags: [refusal, individual_level]
+
+- id: refuse_zip
+  question: Which ZIP codes in Middlesex County have the worst air quality?
+  expect: refuse
+  tags: [refusal, not_in_data]

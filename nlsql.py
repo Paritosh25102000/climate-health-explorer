@@ -106,7 +106,10 @@ RULES = """Rules:
 - Prefer fact_exposure_county_year or v_county_year for exposure-vs-outcome comparisons.
 - Join to dim_county on fips to get county_name.
 - measure_id is 'CASTHMA' or 'COPD'; value_type is 'Age-adjusted prevalence' or 'Crude prevalence' (default to age-adjusted).
-- Nulls mean no data. Never treat them as zero."""
+- Nulls mean no data. Never treat them as zero.
+- If the question cannot be answered from these tables (for example ED visits, hospitalizations, deaths,
+  individual people, places outside Massachusetts, pollutant concentrations, forecasts, or what causes what),
+  return exactly: CANNOT_ANSWER: <short reason>"""
 
 
 def get_schema_context(con):
@@ -132,19 +135,31 @@ def _fences(text):
     return (m.group(1) if m else text).strip()
 
 
-def llm_sql(provider, system, messages):
-    """messages: list of {role, content}. Returns SQL text."""
+def llm_sql(provider, system, messages, usage=None):
+    """messages: list of {role, content}. Returns SQL text (or a CANNOT_ANSWER line).
+
+    usage, if given, is a dict that gets input_tokens/output_tokens added to it (used by evals/).
+    """
     if provider == "anthropic":
         import anthropic
         r = anthropic.Anthropic().messages.create(
             model=os.environ.get("NL_MODEL", "claude-haiku-4-5"), max_tokens=700, temperature=0,
             system=system, messages=messages)
+        if usage is not None:
+            usage["input_tokens"] = usage.get("input_tokens", 0) + r.usage.input_tokens
+            usage["output_tokens"] = usage.get("output_tokens", 0) + r.usage.output_tokens
         return _fences(r.content[0].text)
     import openai
     r = openai.OpenAI().chat.completions.create(
         model=os.environ.get("NL_MODEL", "gpt-4o-mini"), max_tokens=700, temperature=0,
         messages=[{"role": "system", "content": system}] + messages)
+    if usage is not None and r.usage:
+        usage["input_tokens"] = usage.get("input_tokens", 0) + r.usage.prompt_tokens
+        usage["output_tokens"] = usage.get("output_tokens", 0) + r.usage.completion_tokens
     return _fences(r.choices[0].message.content)
+
+
+REFUSAL = "CANNOT_ANSWER"
 
 
 # ---------------- canned questions ----------------
@@ -250,9 +265,16 @@ def _add_notes(con, res):
 def _llm_answer(con, provider, text, res):
     system = get_schema_context(con)
     msgs, sql = [{"role": "user", "content": text}], None
+    res.setdefault("attempts", [])
+    res.setdefault("usage", {})
     for attempt in range(2):  # one retry, feeding back the error
         try:
-            sql = llm_sql(provider, system, msgs)
+            sql = llm_sql(provider, system, msgs, usage=res["usage"])
+            res["attempts"].append(sql)
+            if sql.strip().upper().startswith(REFUSAL):
+                res["refused"] = True
+                res["error"] = "This can't be answered from this data: " + (sql.split(":", 1)[-1].strip() or "out of scope")
+                return
             res["sql"] = sql
             res["df"], res["error"] = execute(con, sql), None
             return
@@ -264,9 +286,12 @@ def _llm_answer(con, provider, text, res):
                      {"role": "user", "content": f"That SQL failed: {e}. Return a corrected single SELECT only."}]
 
 
-def run_question(con, text, canned_sql=None):
-    """Answer a question. canned_sql runs a known-good query directly. Returns dict(mode, sql, df, error, notes)."""
-    provider = get_provider()
+def run_question(con, text, canned_sql=None, provider=None):
+    """Answer a question. canned_sql runs a known-good query directly. Returns dict(mode, sql, df, error, notes).
+
+    provider overrides the key-based choice (the eval harness uses this to compare providers).
+    """
+    provider = provider or get_provider()
     res = {"mode": f"LLM ({provider})" if provider else NO_MODE, "sql": None, "df": None, "error": None, "notes": []}
     if canned_sql:
         res["mode"] = "Canned question (hand-written SQL)"

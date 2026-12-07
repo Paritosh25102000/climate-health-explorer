@@ -76,6 +76,8 @@ data/climate_health.duckdb
         question -> LLM (schema + meta_grain + rules in prompt)
                  -> guard() -> read-only DuckDB -> table
         no API key -> match question to an example query -> same guard and executor
+
+   evals/  tasks.yaml (40 questions) -> run_question() -> grade result rows -> report.md
 ```
 
 `build_db.py` makes no network calls and overwrites the database each run. `scripts/fetch_data.sh` documents how the raw files were downloaded (EPA, NOAA, CDC Socrata, plotly/datasets). I have not re-run it end to end.
@@ -90,7 +92,7 @@ data/climate_health.duckdb
 - 10 second timeout, after which the query is interrupted
 - the database connection is read-only with `enable_external_access` set to false
 
-If the SQL fails, the LLM gets the error back once and retries. Without an API key, the app shows only the example-question buttons and no free-text box, so it never invents SQL. The library function `nlsql.run_question` still matches free text to the example questions by token overlap and fuzzy matching.
+If the SQL fails, the LLM gets the error back once and retries. If the question is outside the data (ED visits, deaths, children, other states, forecasts, causes), the model replies `CANNOT_ANSWER` and the app says so instead of running a query. Without an API key, the app shows only the example-question buttons and no free-text box, so it never invents SQL. The library function `nlsql.run_question` still matches free text to the example questions by token overlap and fuzzy matching.
 
 ## How to run
 
@@ -117,11 +119,20 @@ export OPENAI_API_KEY=...      # otherwise (default model gpt-4o-mini)
 export NL_MODEL=...            # optional model override for either provider
 ```
 
-With no key, the app answers the built-in example questions only. I have not run the LLM path against a live key. Tests (47 at the time of writing) run against the real database and need no key:
+With no key, the app answers the built-in example questions only. Tests run against the real database and need no key:
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest
+```
+
+## Evals
+
+`evals/` measures how well the LLM path answers: 40 questions (30 with a reference SQL answer, 10 it must refuse), graded by comparing result rows, run several times per question to report pass@k and pass^k, refusal rates, how often the retry rescues a failed first attempt, latency and cost. See [evals/README.md](evals/README.md).
+
+```bash
+python evals/run_evals.py --provider reference                     # suite is sound, no key
+python evals/run_evals.py --provider anthropic --trials 5          # real model
 ```
 
 ## Example questions
